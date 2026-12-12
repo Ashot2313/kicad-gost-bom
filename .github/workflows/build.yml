@@ -1,0 +1,70 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt
+      - run: python tests/test_bom.py
+      - run: python build.py
+      - run: python -I dist/kicad-gost-bom.pyz --version
+      - if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pyz
+          path: dist/kicad-gost-bom.pyz
+
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"       # последняя версия с поддержкой Windows 7
+          architecture: x86
+      - run: python -m pip install -r requirements-exe.txt
+      - run: python tests/test_bom.py
+      - run: python build_exe.py
+      - name: Проверка готового exe
+        shell: pwsh
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'tests'); from test_bom import project; os.mkdir('demo'); project('demo')"
+          $p = Start-Process -Wait -PassThru dist/kicad-gost-bom.exe -ArgumentList 'demo', 'demo/out.xlsx'
+          if ($p.ExitCode -ne 0 -or -not (Test-Path demo/out.xlsx)) { throw "exe: код $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: dist/kicad-gost-bom.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

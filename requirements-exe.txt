@@ -1,0 +1,2 @@
+XlsxWriter==3.2.9
+pyinstaller==5.13.2
